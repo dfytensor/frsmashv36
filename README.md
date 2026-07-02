@@ -128,6 +128,8 @@ context    生成显存(state carry)    attention 等价 KV cache
 ```
 **生成显存 O(1)恒定**(276 MB),attention 的 KV cache 随 context 线性增长。
 
+**prefill 峰值也恒定**:`generate`/`generate_cg` 内部走 `prefill_chunked`(chunk=512),分块 forward 只保留 state、丢弃中间 activation,峰值显存 = 单块(实测 375 MB,不随 prompt 长度增长)。所以超长 prompt(16K+)也不会 OOM,prefill 与生成两阶段显存都恒定。
+
 ---
 
 ## 环境安装(任何机器)
@@ -248,6 +250,7 @@ out = generate_cg(model, prompt_ids, max_new=150,
 - **state carry**(backbone + slowmem + recall 三路 state 传递),长 context 生成不重算
 - 支持 **top-k / top-p / repetition penalty / temperature** 采样
 - **生成显存恒定**(276 MB,不随 context)
+- **chunked prefill**(`prefill_chunked`,chunk=512):prefill 分块 forward + 三路 state carry(含 recall `initial_state` + `pos_offset` 位置编码偏移),峰值显存 = 单块,长 prompt 不 OOM
 
 ### 分词(OpenASHVoc)
 ```python
@@ -293,6 +296,7 @@ FRSMASH-v3.6/
   - `GlaRecall`:multi-head GLA 召回(fla `chunk_gla` + 手写 `step` for 生成)
   - `FRSMASHv36`:三路融合模型(forward 训练用,generate_step 推理用)
 - `infer/frsmash_v36_infer.py`:
+  - `prefill_chunked`:**分块 prefill**(chunk=512,三路 state carry,峰值显存恒定)
   - `generate`:eager 生成(fused_recurrent_hgrn 逐 token)
   - `generate_cg`:**CUDA Graph 加速生成**(6.5×,生产用)
   - `_sample`:top-k / top-p / repetition penalty / temperature

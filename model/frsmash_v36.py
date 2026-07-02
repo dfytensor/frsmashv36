@@ -30,13 +30,13 @@ class GlaRecall(nn.Module):
         self.g_proj = nn.Linear(d, heads * d_h, bias=True)
         self.out_proj = nn.Linear(heads * d_h, d, bias=False)
         nn.init.constant_(self.g_proj.bias, 8.0)
-    def forward(self, x, return_state=False):
+    def forward(self, x, initial_state=None, return_state=False):
         B, T, d = x.shape; H, K = self.heads, self.d_h
         q = self.q_proj(x).view(B, T, H, K)
         k = self.k_proj(x).view(B, T, H, K)
         v = self.v_proj(x).view(B, T, H, K)
         g = F.logsigmoid(self.g_proj(x).float()).view(B, T, H, K)
-        out, st = chunk_gla(q, k, v, g, output_final_state=return_state)
+        out, st = chunk_gla(q, k, v, g, initial_state=initial_state, output_final_state=return_state)
         out = self.out_proj(out.view(B, T, H * K))
         return (out, st) if return_state else out
 
@@ -296,11 +296,11 @@ class FRSMASHv36(nn.Module):
 
         self.head = nn.Linear(hidden_size, voc_size, bias=False)
 
-    def forward(self, x, states=None, h_slow=None, return_state=False):
+    def forward(self, x, states=None, h_slow=None, recall_state=None, return_state=False, pos_offset=0):
         B, T = x.shape
         D = self.D
         model_dtype = self.head.weight.dtype
-        x_emb = self.em(x).to(dtype=model_dtype) + self.pe[:T].to(dtype=model_dtype)
+        x_emb = self.em(x).to(dtype=model_dtype) + self.pe[pos_offset:pos_offset+T].to(dtype=model_dtype)
 
         # 状态初始化
         if states is None:
@@ -324,8 +324,8 @@ class FRSMASHv36(nn.Module):
         x_mem = self.mem_proj(H_slow)
 
         # 3. v3.6 独立 recall 分支 (fla multi-head GLA, 高效 chunked)
-        if return_state:
-            recall_out, recall_state = self.recall(x_emb, return_state=True)
+        if return_state or recall_state is not None:
+            recall_out, recall_state = self.recall(x_emb, initial_state=recall_state, return_state=True)
         else:
             recall_out = self.recall(x_emb)
         x_recall = self.recall_norm(recall_out)

@@ -75,10 +75,20 @@ def _sample(last, ids, top_k, top_p, rep_penalty, temperature):
 
 
 @torch.no_grad()
+def prefill_chunked(model, prompt_ids, chunk=512):
+    """分块 prefill, 三路 state carry, 峰值显存=单块 (只留最后一块 logits, 不拼接)"""
+    states = None; hs = None; rs = None; last_lg = None
+    for i in range(0, prompt_ids.size(1), chunk):
+        c = prompt_ids[:, i:i + chunk]
+        last_lg, states, hs, rs = model(c, states=states, h_slow=hs, recall_state=rs, return_state=True, pos_offset=i)
+    return last_lg, states, hs, rs
+
+
+@torch.no_grad()
 def generate(model, prompt_ids, max_new=150, top_k=0, top_p=1.0, rep_penalty=1.0,
-             temperature=1.0, eos=2):
+             temperature=1.0, eos=2, prefill_chunk=512):
     dev = prompt_ids.device
-    logits, states, h_slow, recall_state = model(prompt_ids, return_state=True)
+    logits, states, h_slow, recall_state = prefill_chunked(model, prompt_ids, prefill_chunk)
     ids = prompt_ids.tolist()[0]; pos = prompt_ids.size(1)
     last = logits[0, -1]; new_ids = []
     for _ in range(max_new):
@@ -93,11 +103,11 @@ def generate(model, prompt_ids, max_new=150, top_k=0, top_p=1.0, rep_penalty=1.0
 
 @torch.no_grad()
 def generate_cg(model, prompt_ids, max_new=150, top_k=0, top_p=1.0, rep_penalty=1.0,
-                temperature=1.0, eos=2):
+                temperature=1.0, eos=2, prefill_chunk=512):
     """CUDA Graph accelerated generation (capture whole step, eliminate launch overhead)"""
     dev = prompt_ids.device
     VS = model.head.out_features
-    logits, states, h_slow, recall_state = model(prompt_ids, return_state=True)
+    logits, states, h_slow, recall_state = prefill_chunked(model, prompt_ids, prefill_chunk)
     dt = model.head.weight.dtype
     tok = torch.zeros(1, 1, dtype=torch.long, device=dev)
     st_buf = [s.clone() for s in states]
